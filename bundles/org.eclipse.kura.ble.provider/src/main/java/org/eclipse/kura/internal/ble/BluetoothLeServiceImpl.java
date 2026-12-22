@@ -16,6 +16,8 @@ import com.github.hypfvieh.bluetooth.DeviceManager;
 import com.github.hypfvieh.bluetooth.wrapper.BluetoothAdapter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.eclipse.kura.bluetooth.le.BluetoothLeAdapter;
@@ -151,8 +153,29 @@ public class BluetoothLeServiceImpl implements BluetoothLeService {
         }
     }
 
-    protected DeviceManager getDeviceManagerInternal() throws DBusException {
-        this.deviceManager = DeviceManager.createInstance(false);
-        return this.deviceManager;
+    /*
+     * Create the device manager in a dedicated thread that the callers cannot interrupt. An interrupt during the first
+     * D-Bus connection would leave the jffi native library broken for all the bundles until the JVM is restarted.
+     */
+    private DeviceManager getDeviceManagerInternal() throws DBusException {
+        try {
+            this.deviceManager = CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return createDeviceManager();
+                                } catch (DBusException e) {
+                                    throw new CompletionException(e);
+                                }
+                            },
+                            task -> new Thread(task, "bluetooth-dbus-init").start())
+                    .join();
+            return this.deviceManager;
+        } catch (CompletionException e) {
+            throw new DBusException("Cannot connect to D-Bus", e.getCause());
+        }
+    }
+
+    protected DeviceManager createDeviceManager() throws DBusException {
+        return DeviceManager.createInstance(false);
     }
 }
