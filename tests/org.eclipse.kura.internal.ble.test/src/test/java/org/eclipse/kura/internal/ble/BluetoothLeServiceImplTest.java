@@ -13,6 +13,9 @@
 package org.eclipse.kura.internal.ble;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -23,22 +26,23 @@ import com.github.hypfvieh.bluetooth.wrapper.BluetoothAdapter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.kura.bluetooth.le.BluetoothLeAdapter;
 import org.eclipse.kura.core.linux.executor.LinuxExitStatus;
 import org.eclipse.kura.executor.Command;
 import org.eclipse.kura.executor.CommandExecutorService;
 import org.eclipse.kura.executor.CommandStatus;
 import org.eclipse.kura.system.SystemService;
-import org.junit.BeforeClass;
+import org.junit.Before;
 import org.junit.Test;
 
 public class BluetoothLeServiceImplTest {
 
-    private static BluetoothLeServiceImpl bluetoothLeService;
-    private static DeviceManager deviceManagerMock;
+    private BluetoothLeServiceImpl bluetoothLeService;
+    private DeviceManager deviceManagerMock;
 
-    @BeforeClass
-    public static void setup() {
+    @Before
+    public void setup() {
         BluetoothAdapter adapter = mock(BluetoothAdapter.class);
         when(adapter.getAddress()).thenReturn("AA:BB:CC:DD:EE:FF");
         deviceManagerMock = mock(DeviceManager.class);
@@ -49,7 +53,7 @@ public class BluetoothLeServiceImplTest {
         bluetoothLeService = new BluetoothLeServiceImpl() {
 
             @Override
-            protected DeviceManager getDeviceManagerInternal() {
+            protected DeviceManager createDeviceManager() {
                 return deviceManagerMock;
             }
         };
@@ -110,5 +114,29 @@ public class BluetoothLeServiceImplTest {
 
         verify(executorMock, times(1)).execute(command);
         assertEquals("AA:BB:CC:DD:EE:FF", adapter.getAddress());
+    }
+
+    @Test
+    public void shouldNotInterruptDBusInitializationWhenCallerIsInterrupted() {
+        AtomicBoolean initInterrupted = new AtomicBoolean();
+        BluetoothLeServiceImpl service = new BluetoothLeServiceImpl() {
+
+            @Override
+            protected DeviceManager createDeviceManager() {
+                initInterrupted.set(Thread.currentThread().isInterrupted());
+                return deviceManagerMock;
+            }
+        };
+        SystemService systemServiceMock = mockSystemService();
+        systemServiceMock.getProperties().setProperty("kura.ble.suppressBluetoothDaemonStart", "true");
+        service.setSystemService(systemServiceMock);
+
+        Thread.currentThread().interrupt();
+        BluetoothLeAdapter adapter = service.getAdapter("hci0");
+        boolean callerInterrupted = Thread.interrupted();
+
+        assertNotNull(adapter);
+        assertFalse(initInterrupted.get());
+        assertTrue(callerInterrupted);
     }
 }
